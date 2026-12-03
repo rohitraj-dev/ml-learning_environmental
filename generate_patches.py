@@ -49,7 +49,7 @@ y_min = min(point[1] for point in bounds)
 x_max = max(point[0] for point in bounds)
 y_max = max(point[1] for point in bounds)
 
-patch_size_m = 64 * 30
+patch_size_m = 32 * 30
 column_count = math.ceil((x_max - x_min) / patch_size_m)
 row_count = math.ceil((y_max - y_min) / patch_size_m)
 grid_features = []
@@ -84,7 +84,7 @@ def add_patch_mean(feature):
         geometry=feature.geometry(),
         crs=projection,
         scale=30,
-        maxPixels=10000,
+        maxPixels=4096,
     ).get("LST_C")
     return feature.set("mean_lst", mean_lst)
 
@@ -113,7 +113,7 @@ mean_values = [float(feature["properties"]["mean_lst"]) for feature in patch_fea
 p33 = percentile(mean_values, 33)
 p66 = percentile(mean_values, 66)
 
-patches_dir = Path("./patches")
+patches_dir = Path("./patches32")
 patches_dir.mkdir(parents=True, exist_ok=True)
 records = []
 class_counts = {"hot": 0, "normal": 0, "cool": 0}
