@@ -28,7 +28,7 @@ def main() -> None:
     train_dataset = UHIDataset(
         DATA_DIR / "train.csv",
         root_dir=DATA_DIR,
-        transform=get_resnet_transforms(augment=True),
+        transform=get_resnet_transforms(),
     )
     val_dataset = UHIDataset(
         DATA_DIR / "validation.csv",
