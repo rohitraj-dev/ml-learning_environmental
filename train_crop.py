@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import torch
@@ -9,6 +10,7 @@ from crop_dataset import CropDataset
 
 
 DATA_DIR = Path(__file__).resolve().parent / "patches32_crop"
+HISTORY_PATH = Path(__file__).resolve().parent / "crop_training_history.json"
 MODEL_PATH = Path(__file__).resolve().parent / "best_crop_model.pth"
 BATCH_SIZE = 32
 LEARNING_RATE = 1e-3
@@ -67,6 +69,12 @@ def main() -> None:
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
     best_validation_accuracy = -1.0
+    history = {
+        "train_loss": [],
+        "validation_loss": [],
+        "train_accuracy": [],
+        "validation_accuracy": [],
+    }
 
     print(f"Training on {device}")
     for epoch in range(1, EPOCHS + 1):
@@ -76,6 +84,12 @@ def main() -> None:
         validation_loss, validation_accuracy = run_epoch(
             model, validation_loader, criterion, device
         )
+
+        history["train_loss"].append(train_loss)
+        history["validation_loss"].append(validation_loss)
+        history["train_accuracy"].append(train_accuracy)
+        history["validation_accuracy"].append(validation_accuracy)
+        HISTORY_PATH.write_text(json.dumps(history, indent=2) + "\n")
 
         if validation_accuracy > best_validation_accuracy:
             best_validation_accuracy = validation_accuracy
