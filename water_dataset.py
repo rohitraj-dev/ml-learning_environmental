@@ -7,11 +7,11 @@ from typing import Callable
 import numpy as np
 import torch
 from sklearn.model_selection import train_test_split
-from torch.utils.data import Dataset
+from torch.utils.data import DataLoader, Dataset
 
 
 LABEL_MAP = {"non-water": 0, "water": 1}
-CSV_COLUMNS = ["filename", "mean_ndwi", "label"]
+CSV_COLUMNS = ["filename", "mean_ndwi", "max_ndwi", "label"]
 
 
 def create_splits(data_dir: str | Path) -> None:
@@ -53,7 +53,11 @@ def create_splits(data_dir: str | Path) -> None:
         ("test.csv", test_rows),
     ):
         with (data_dir / filename).open("w", newline="", encoding="utf-8") as file:
-            writer = csv.DictWriter(file, fieldnames=CSV_COLUMNS)
+            writer = csv.DictWriter(
+                file,
+                fieldnames=CSV_COLUMNS,
+                lineterminator="\n",
+            )
             writer.writeheader()
             writer.writerows(split_rows)
 
@@ -145,3 +149,9 @@ if __name__ == "__main__":
             f"{class_name}={counts.get(class_name, 0)}" for class_name in LABEL_MAP
         )
         print(f"{split_path.stem}: {len(rows)} samples ({class_counts})")
+
+    train_dataset = WaterDataset(patches_dir / "train.csv", root_dir=patches_dir)
+    train_loader = DataLoader(train_dataset, batch_size=4, shuffle=False)
+    images, labels = next(iter(train_loader))
+    print(f"Smoke test batch shape: {tuple(images.shape)}")
+    print(f"Smoke test labels: {labels.tolist()}")
