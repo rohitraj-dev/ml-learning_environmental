@@ -14,10 +14,17 @@ LABELS = ("water", "non-water")
 SAMPLES_PER_CLASS = 8
 
 
+def normalize_patch_for_display(patch: np.ndarray) -> np.ndarray:
+    lower, upper = np.percentile(patch, (2, 98))
+    if lower == upper:
+        return np.zeros_like(patch, dtype=np.float32)
+    return np.clip((patch - lower) / (upper - lower), 0, 1)
+
+
 def main() -> None:
     with LABELS_PATH.open(newline="", encoding="utf-8") as file:
         reader = csv.DictReader(file)
-        required_columns = {"filename", "label"}
+        required_columns = {"filename", "mean_ndwi", "label"}
         missing_columns = required_columns - set(reader.fieldnames or ())
         if missing_columns:
             raise ValueError(
@@ -51,7 +58,11 @@ def main() -> None:
                     f"Expected a 32x32 RGB patch for {row['filename']}, "
                     f"got {patch.shape}"
                 )
-            axis.imshow(np.clip(patch, 0, 1))
+            axis.imshow(normalize_patch_for_display(patch))
+            axis.set_title(
+                f"{row['label']}, ndwi={float(row['mean_ndwi']):.2f}",
+                fontsize=8,
+            )
             axis.axis("off")
 
         axes[row_index, 0].set_ylabel(label, fontsize=12)

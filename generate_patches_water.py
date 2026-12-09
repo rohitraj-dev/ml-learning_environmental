@@ -29,6 +29,9 @@ if image_count == 0:
 composite = images.select(["B3", "B8", "B4", "B2"]).median()
 ndwi = composite.normalizedDifference(["B3", "B8"]).rename("NDWI")
 rgb_reflectance = composite.select(["B4", "B3", "B2"]).multiply(0.0001)
+patch_download_image = rgb_reflectance.addBands(
+    composite.select("B8").multiply(0.0001)
+).addBands(ndwi)
 patch_statistics = ndwi.addBands(rgb_reflectance)
 
 projection = ee.Projection("EPSG:32645")
@@ -43,7 +46,6 @@ patch_size_px = 32
 pixel_size_m = 10
 patch_size_m = patch_size_px * pixel_size_m
 target_patch_count = 225
-minimum_patch_count = 200
 column_count = math.ceil((x_max - x_min) / patch_size_m)
 row_count = math.ceil((y_max - y_min) / patch_size_m)
 grid_features = []
@@ -259,18 +261,17 @@ class_counts = {"water": 0, "non-water": 0}
 for candidate in download_candidates:
     if all(count >= target_patch_count for count in class_counts.values()):
         break
-    label = candidate["label"]
-    if class_counts[label] >= target_patch_count:
+    intended_label = candidate["label"]
+    if class_counts[intended_label] >= target_patch_count:
         continue
     feature = candidate["feature"]
     properties = feature["properties"]
-    mean_ndwi = float(properties["mean_ndwi"])
     patch_geometry = ee.Geometry(feature["geometry"])
     patch_id = properties["patch_id"]
     downloaded = None
     for attempt in range(5):
         try:
-            download_url = rgb_reflectance.getDownloadURL(
+            download_url = patch_download_image.getDownloadURL(
                 {
                     "region": patch_geometry,
                     "dimensions": f"{patch_size_px}x{patch_size_px}",
@@ -299,7 +300,9 @@ for candidate in download_candidates:
         continue
 
     if downloaded.dtype.names is not None:
-        missing_bands = {"B4", "B3", "B2"} - set(downloaded.dtype.names)
+        missing_bands = {"B4", "B3", "B2", "B8", "NDWI"} - set(
+            downloaded.dtype.names
+        )
         if missing_bands:
             raise ValueError(
                 f"Downloaded patch is missing bands: {sorted(missing_bands)}"
@@ -308,29 +311,49 @@ for candidate in download_candidates:
             [downloaded[band] for band in ("B4", "B3", "B2")],
             axis=-1,
         )
-    elif downloaded.ndim == 3 and downloaded.shape[-1] == 3:
-        patch_array = downloaded
+        ndwi_band = downloaded["NDWI"]
+    elif downloaded.ndim == 3 and downloaded.shape[-1] == 5:
+        patch_array = downloaded[..., :3]
+        ndwi_band = downloaded[..., 4]
     else:
         raise ValueError(f"Unexpected downloaded patch shape: {downloaded.shape}")
 
     if patch_array.shape != (patch_size_px, patch_size_px, 3):
         continue
     patch_array = np.asarray(patch_array, dtype=np.float32)
-    if not np.isfinite(patch_array).all():
+    ndwi_band = np.asarray(ndwi_band, dtype=np.float32)
+    if ndwi_band.shape != (patch_size_px, patch_size_px):
+        continue
+    if not np.isfinite(patch_array).all() or not np.isfinite(ndwi_band).all():
+        continue
+
+    mean_ndwi = float(np.mean(ndwi_band))
+    max_ndwi = float(np.max(ndwi_band))
+    label = "water" if max_ndwi > 0.1 else "non-water"
+    print(
+        f"Patch {patch_id}: mean_ndwi={mean_ndwi:.6f}, "
+        f"max_ndwi={max_ndwi:.6f}, label={label}"
+    )
+    if label != intended_label:
         continue
 
     valid_patches.append(
-        {"mean_ndwi": mean_ndwi, "array": patch_array, "label": label}
+        {
+            "mean_ndwi": mean_ndwi,
+            "max_ndwi": max_ndwi,
+            "array": patch_array,
+            "label": label,
+        }
     )
     class_counts[label] += 1
 
 print(f"Water patches after download: {class_counts['water']}")
 print(f"Non-water patches after download: {class_counts['non-water']}")
 for label, count in class_counts.items():
-    if count < minimum_patch_count:
+    if count < target_patch_count:
         print(
-            f"Warning: fewer than {minimum_patch_count} {label} patches "
-            "were available."
+            f"Warning: target of {target_patch_count} {label} patches "
+            f"was not met; accepted {count}."
         )
 
 if not valid_patches:
@@ -341,6 +364,7 @@ records = []
 
 for index, patch in enumerate(valid_patches, start=1):
     mean_ndwi = patch["mean_ndwi"]
+    max_ndwi = patch["max_ndwi"]
     label = patch["label"]
     filename = f"patch_{index:04d}.npy"
     np.save(patches_dir / filename, patch["array"], allow_pickle=False)
@@ -348,6 +372,7 @@ for index, patch in enumerate(valid_patches, start=1):
         {
             "filename": filename,
             "mean_ndwi": mean_ndwi,
+            "max_ndwi": max_ndwi,
             "label": label,
         }
     )
@@ -360,7 +385,7 @@ for old_patch in patches_dir.glob("patch_*.npy"):
 with (patches_dir / "labels.csv").open("w", newline="", encoding="utf-8") as csv_file:
     writer = csv.DictWriter(
         csv_file,
-        fieldnames=["filename", "mean_ndwi", "label"],
+        fieldnames=["filename", "mean_ndwi", "max_ndwi", "label"],
     )
     writer.writeheader()
     writer.writerows(records)
