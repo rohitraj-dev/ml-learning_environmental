@@ -1,0 +1,7 @@
+2017 image count: 14
+2023 image count: 33
+NDVI diff minimum: -0.9485
+NDVI diff maximum: 0.8666
+NDVI diff mean: 0.1616
+Thumbnail URL: https://earthengine.googleapis.com/v1/projects/ml-learning-env/thumbnails/60a49b653ad792ef921e9810229edc27-6d373cde2845a340c971d4531564325b:getPixels
+Saved NDVI difference thumbnail to: /Users/rohitraj/Projects/ml-learning_environmental/ndvi_diff_2017_2023.png
