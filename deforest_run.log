@@ -1,0 +1,14 @@
+2017 Sentinel-2 image count: 8
+2023 Sentinel-2 image count: 8
+Sampled 600 random patch centers.
+Processed grid chunk 1/2
+Processed grid chunk 2/2
+Full-size patches with valid mean NDVI difference: 558
+loss candidates: 157
+stable candidates: 209
+gain candidates: 192
+Balanced patches per available class: 157
+Final class counts:
+  loss: 157
+  stable: 157
+  gain: 157
