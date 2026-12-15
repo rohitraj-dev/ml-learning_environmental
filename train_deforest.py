@@ -15,7 +15,8 @@ HISTORY_PATH = Path(__file__).resolve().parent / "deforest_training_history.json
 MODEL_PATH = Path(__file__).resolve().parent / "deforest_cnn_best.pt"
 BATCH_SIZE = 16
 LEARNING_RATE = 1e-3
-EPOCHS = 30
+EPOCHS = 80
+EARLY_STOPPING_PATIENCE = 15
 
 
 def run_epoch(
@@ -77,6 +78,7 @@ def main() -> None:
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
     best_validation_accuracy = -1.0
+    epochs_without_improvement = 0
     history = {
         "train_loss": [],
         "train_acc": [],
@@ -101,13 +103,19 @@ def main() -> None:
 
         if val_acc > best_validation_accuracy:
             best_validation_accuracy = val_acc
+            epochs_without_improvement = 0
             torch.save(model.state_dict(), MODEL_PATH)
+        else:
+            epochs_without_improvement += 1
 
         print(
             f"Epoch {epoch:02d}/{EPOCHS} | "
             f"train loss: {train_loss:.4f}, accuracy: {train_acc:.4f} | "
             f"val loss: {val_loss:.4f}, accuracy: {val_acc:.4f}"
         )
+        if epochs_without_improvement >= EARLY_STOPPING_PATIENCE:
+            print(f"Early stopping at epoch {epoch}")
+            break
 
     model.load_state_dict(torch.load(MODEL_PATH, map_location=device))
     model.eval()
