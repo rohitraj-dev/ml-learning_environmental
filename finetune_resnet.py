@@ -1,4 +1,5 @@
 import torch
+from sklearn.metrics import f1_score
 from torch import nn
 from torch.optim import Adam
 from torch.utils.data import DataLoader
@@ -11,7 +12,6 @@ ROOT_DIR = (
     "/Users/rohitraj/.cache/kagglehub/datasets/apollo2506/"
     "eurosat-dataset/versions/6/EuroSAT"
 )
-BASELINE_VAL_ACCURACY = 0.9265
 
 
 def get_device() -> torch.device:
@@ -48,7 +48,18 @@ def main() -> None:
         ]
     )
 
-    best_val_accuracy = BASELINE_VAL_ACCURACY
+    model.eval()
+    baseline_labels = []
+    baseline_predictions = []
+    with torch.no_grad():
+        for images, labels in val_loader:
+            outputs = model(images.to(device))
+            baseline_predictions.extend(outputs.argmax(dim=1).cpu().tolist())
+            baseline_labels.extend(labels.tolist())
+    best_val_macro_f1 = f1_score(
+        baseline_labels, baseline_predictions, average="macro"
+    )
+
     for epoch in range(5):
         model.train()
         total_loss = 0.0
@@ -73,6 +84,8 @@ def main() -> None:
         model.eval()
         correct = 0
         val_sample_count = 0
+        val_labels = []
+        val_predictions = []
         with torch.no_grad():
             for images, labels in val_loader:
                 images = images.to(device)
@@ -80,16 +93,20 @@ def main() -> None:
                 predictions = model(images).argmax(dim=1)
                 correct += (predictions == labels).sum().item()
                 val_sample_count += labels.size(0)
+                val_labels.extend(labels.cpu().tolist())
+                val_predictions.extend(predictions.cpu().tolist())
 
         val_accuracy = correct / val_sample_count
+        val_macro_f1 = f1_score(val_labels, val_predictions, average="macro")
         print(
             f"Epoch {epoch + 1}/5 - "
             f"Train loss: {train_loss:.4f} - "
-            f"Val accuracy: {val_accuracy:.4f}"
+            f"Val accuracy: {val_accuracy:.4f} - "
+            f"Val macro-F1: {val_macro_f1:.4f}"
         )
 
-        if val_accuracy > best_val_accuracy:
-            best_val_accuracy = val_accuracy
+        if val_macro_f1 > best_val_macro_f1:
+            best_val_macro_f1 = val_macro_f1
             torch.save(model.state_dict(), "best_resnet_finetuned.pth")
 
 

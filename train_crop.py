@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import torch
+from sklearn.metrics import f1_score
 from torch import nn
 from torch.utils.data import DataLoader
 
@@ -23,12 +24,14 @@ def run_epoch(
     criterion: nn.Module,
     device: torch.device,
     optimizer: torch.optim.Optimizer | None = None,
-) -> tuple[float, float]:
+) -> tuple[float, float, list[int], list[int]]:
     is_training = optimizer is not None
     model.train(is_training)
     total_loss = 0.0
     total_correct = 0
     total_samples = 0
+    labels_all = []
+    predictions_all = []
 
     with torch.set_grad_enabled(is_training):
         for images, labels in data_loader:
@@ -49,11 +52,19 @@ def run_epoch(
             total_loss += loss.item() * batch_size
             total_correct += (outputs.argmax(dim=1) == labels).sum().item()
             total_samples += batch_size
+            if not is_training:
+                labels_all.extend(labels.cpu().tolist())
+                predictions_all.extend(outputs.argmax(dim=1).cpu().tolist())
 
     if total_samples == 0:
         raise ValueError("Cannot run an epoch with an empty dataset")
 
-    return total_loss / total_samples, total_correct / total_samples
+    return (
+        total_loss / total_samples,
+        total_correct / total_samples,
+        labels_all,
+        predictions_all,
+    )
 
 
 def main() -> None:
@@ -68,7 +79,7 @@ def main() -> None:
     model = CropCNN().to(device)
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
-    best_validation_accuracy = -1.0
+    best_validation_macro_f1 = -1.0
     history = {
         "train_loss": [],
         "validation_loss": [],
@@ -78,11 +89,14 @@ def main() -> None:
 
     print(f"Training on {device}")
     for epoch in range(1, EPOCHS + 1):
-        train_loss, train_accuracy = run_epoch(
+        train_loss, train_accuracy, _, _ = run_epoch(
             model, train_loader, criterion, device, optimizer
         )
-        validation_loss, validation_accuracy = run_epoch(
+        validation_loss, validation_accuracy, val_labels, val_predictions = run_epoch(
             model, validation_loader, criterion, device
+        )
+        validation_macro_f1 = f1_score(
+            val_labels, val_predictions, average="macro"
         )
 
         history["train_loss"].append(train_loss)
@@ -91,14 +105,15 @@ def main() -> None:
         history["validation_accuracy"].append(validation_accuracy)
         HISTORY_PATH.write_text(json.dumps(history, indent=2) + "\n")
 
-        if validation_accuracy > best_validation_accuracy:
-            best_validation_accuracy = validation_accuracy
+        if validation_macro_f1 > best_validation_macro_f1:
+            best_validation_macro_f1 = validation_macro_f1
             torch.save(model.state_dict(), MODEL_PATH)
 
         print(
             f"Epoch {epoch:02d}/{EPOCHS} | "
             f"train loss: {train_loss:.4f}, accuracy: {train_accuracy:.4f} | "
-            f"val loss: {validation_loss:.4f}, accuracy: {validation_accuracy:.4f}"
+            f"val loss: {validation_loss:.4f}, accuracy: {validation_accuracy:.4f}, "
+            f"macro-F1: {validation_macro_f1:.4f}"
         )
 
     print(f"Best model saved to {MODEL_PATH}")
