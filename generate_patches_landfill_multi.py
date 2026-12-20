@@ -187,9 +187,9 @@ def save_blob_figure(site_name, rgb_array, threshold_mask, largest_mask):
     print(f"Saved blob detection figure to: {figure_path}")
 
 
-def create_site_patches(site_name, rgb_array, mask):
-    if rgb_array.shape[:2] != mask.shape:
-        raise ValueError(f"RGB and mask shapes do not match for {site_name}.")
+def create_site_patches(site_name, stacked_array, mask):
+    if stacked_array.shape[:2] != mask.shape:
+        raise ValueError(f"Patch input and mask shapes do not match for {site_name}.")
     records = []
     patches = []
     patch_index = 0
@@ -202,9 +202,9 @@ def create_site_patches(site_name, rgb_array, mask):
             patch_mask = mask[row:row_end, column:column_end]
             label = int(np.count_nonzero(patch_mask) / patch_mask.size >= 0.2)
             filename = f"{site_name}_patch_{patch_index:04d}.npy"
-            patch = rgb_array[row:row_end, column:column_end]
-            if patch.shape != (PATCH_SIZE, PATCH_SIZE, 3):
-                raise RuntimeError(f"Unexpected RGB patch shape: {patch.shape}.")
+            patch = stacked_array[row:row_end, column:column_end]
+            if patch.shape != (PATCH_SIZE, PATCH_SIZE, 6):
+                raise RuntimeError(f"Unexpected 6-channel patch shape: {patch.shape}.")
             patches.append(patch)
             records.append({"filename": filename, "label": label})
     return records, patches
@@ -253,6 +253,15 @@ def main():
     for site in SITES:
         site_name = site["name"]
         rgb_array, ndvi_array, bsi_array, b11_array = fetch_site_arrays(site)
+        stacked_array = np.concatenate(
+            [
+                rgb_array.astype(np.float32),
+                ndvi_array[..., None],
+                bsi_array[..., None],
+                b11_array[..., None],
+            ],
+            axis=-1,
+        )
         threshold_mask, largest_mask = detect_largest_component(
             ndvi_array,
             bsi_array,
@@ -263,7 +272,7 @@ def main():
 
         site_records, site_patches = create_site_patches(
             site_name,
-            rgb_array,
+            stacked_array,
             largest_mask,
         )
         site_patch_counts[site_name] = len(site_records)
