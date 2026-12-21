@@ -1,8 +1,10 @@
 import csv
+import math
 from pathlib import Path
 
 import ee
 import numpy as np
+from skimage.filters import threshold_otsu
 
 
 SITES = {
@@ -18,6 +20,8 @@ PATCH_SIZE = 32
 PATCH_STRIDE = 16
 NODATA = -9999
 BANDS = ("B4", "B3", "B2", "NDWI", "NDCI", "NDTI")
+MAX_SAMPLED_ELEMENTS = 262144
+TILE_PIXELS = 400
 
 
 def mask_clouds(image):
@@ -28,7 +32,28 @@ def mask_clouds(image):
     return image.updateMask(clear_mask)
 
 
-def fetch_site_array(aoi, site_name):
+def split_aoi_tiles(aoi_bounds, target_pixels=TILE_PIXELS):
+    west, south, east, north = aoi_bounds
+    latitude = (south + north) / 2.0
+    width_m = (east - west) * 111320.0 * math.cos(math.radians(latitude))
+    height_m = (north - south) * 111320.0
+    columns = max(1, math.ceil(width_m / (10.0 * target_pixels)))
+    rows = max(1, math.ceil(height_m / (10.0 * target_pixels)))
+
+    tiles = []
+    for row in range(rows):
+        tile_south = south + (north - south) * row / rows
+        tile_north = south + (north - south) * (row + 1) / rows
+        tile_row = []
+        for column in range(columns):
+            tile_west = west + (east - west) * column / columns
+            tile_east = west + (east - west) * (column + 1) / columns
+            tile_row.append([tile_west, tile_south, tile_east, tile_north])
+        tiles.append(tile_row)
+    return tiles
+
+
+def fetch_site_array(aoi, aoi_bounds, site_name):
     collection = (
         ee.ImageCollection("COPERNICUS/S2_SR_HARMONIZED")
         .filterBounds(aoi)
@@ -57,27 +82,60 @@ def fetch_site_array(aoi, site_name):
     ndci = composite.normalizedDifference(["B5", "B4"]).rename("NDCI")
     ndti = composite.normalizedDifference(["B4", "B3"]).rename("NDTI")
 
-    samples = (
+    tiled_image = (
         composite.select(["B4", "B3", "B2"])
         .addBands([ndwi, ndci, ndti])
         .select(list(BANDS))
         .unmask(NODATA)
         .reproject(native_projection)
-        .sampleRectangle(region=aoi, defaultValue=NODATA, properties=[])
-        .getInfo()
     )
-    band_arrays = []
+
+    tile_grid = split_aoi_tiles(aoi_bounds)
+    sampled_grid = []
+    for tile_row in tile_grid:
+        sampled_row = []
+        for tile_bounds in tile_row:
+            tile_aoi = ee.Geometry.Rectangle(tile_bounds)
+            samples = (
+                tiled_image.sampleRectangle(
+                    region=tile_aoi,
+                    defaultValue=NODATA,
+                    properties=[],
+                )
+                .getInfo()
+            )
+            tile_bands = {}
+            for band in BANDS:
+                band_array = np.asarray(
+                    samples["properties"][band], dtype=np.float32
+                )
+                band_array[band_array == NODATA] = np.nan
+                tile_bands[band] = band_array
+            sampled_row.append(tile_bands)
+        sampled_grid.append(sampled_row)
+
+    stitched_bands = []
     for band in BANDS:
-        band_array = np.asarray(samples["properties"][band], dtype=np.float32)
-        band_array[band_array == NODATA] = np.nan
-        band_arrays.append(band_array)
-    return np.stack(band_arrays, axis=-1)
+        stitched_rows = []
+        for sampled_row in sampled_grid:
+            stitched_rows.append(
+                np.hstack([tile_bands[band] for tile_bands in sampled_row])
+            )
+        stitched_bands.append(np.vstack(stitched_rows))
+    return np.stack(stitched_bands, axis=-1)
 
 
 def extract_water_patches(image_array):
     ndwi = image_array[:, :, BANDS.index("NDWI")]
     valid_pixels = np.isfinite(image_array).all(axis=-1)
-    water_pixels = valid_pixels & (ndwi > -0.1)
+    finite_ndwi = ndwi[np.isfinite(ndwi)]
+    if finite_ndwi.size == 0:
+        raise RuntimeError("Cannot compute adaptive NDWI threshold: no valid pixels")
+    if np.unique(finite_ndwi).size == 1:
+        water_threshold = float(finite_ndwi[0])
+    else:
+        water_threshold = float(threshold_otsu(finite_ndwi))
+    water_pixels = valid_pixels & (ndwi > water_threshold)
 
     patches = []
     height, width, _ = image_array.shape
@@ -94,7 +152,7 @@ def extract_water_patches(image_array):
                         :,
                     ]
                 )
-    return patches
+    return patches, water_threshold
 
 
 def save_site_patches(site_name, site, patches):
@@ -116,10 +174,13 @@ def main():
     labels = []
     for site_name, site in SITES.items():
         aoi = ee.Geometry.Rectangle(site["aoi"])
-        image_array = fetch_site_array(aoi, site_name)
-        patches = extract_water_patches(image_array)
+        image_array = fetch_site_array(aoi, site["aoi"], site_name)
+        patches, water_threshold = extract_water_patches(image_array)
         labels.extend(save_site_patches(site_name, site, patches))
-        print(f"{site_name}: total patches={len(patches)}")
+        print(
+            f"{site_name}: NDWI Otsu threshold={water_threshold:.6f}, "
+            f"total patches={len(patches)}"
+        )
 
     labels_path = OUTPUT_DIR / "labels.csv"
     with labels_path.open("w", newline="", encoding="utf-8") as csv_file:
